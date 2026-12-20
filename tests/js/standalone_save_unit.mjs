@@ -17,7 +17,7 @@ for (const key of ['localStorage', 'sessionStorage']) {
 
 async function fixture(name, required, named, duringPost, optional = {}, withNames = true) {
     const path = 'drawer-test/' + name + '.json';
-    const type = name.startsWith('snapref-') ? 'SnapRefReference' : 'Test';
+    const type = 'TestNode';
     let disk = { nodes: [{ id: 1, type, widgets_values: Object.values(named),
         widgets_values_named: withNames ? named : undefined,
         inputs: Object.keys(named).filter(k => k !== 'upload').map(name => ({ name, widget: { name } })) }], links: [] };
@@ -37,21 +37,21 @@ async function fixture(name, required, named, duringPost, optional = {}, withNam
 
 const number = ['INT', { default: 7 }];
 for (const variant of ['positional', 'named', 'upload-last']) {
-    test('SnapRef Reference preserves all slots, ' + variant, async () => {
+    test('image upload node preserves all slots, ' + variant, async () => {
         const withNames = variant !== 'positional';
         const float = ['FLOAT', { default: 1 }];
         const required = {
-            image: [['test.png'], { image_upload: true }], mode: [['style', 'char', 'cs']],
-            weight: float, end: float, ref_megapixels: float, fidelity: float,
+            image: [['test.png'], { image_upload: true }], mode: [['fit', 'fill', 'crop']],
+            weight: float, end: float, scale: float, opacity: float,
         };
-        const optional = { references: ['REFS'], pixels: ['IMAGE'], upload_subfolder: ['STRING'] };
-        const values = { image: 'test.png', mode: 'char', weight: 1.5, end: 0.6,
-            ref_megapixels: 0.75, fidelity: 0.8, upload: 'image', upload_subfolder: 'test' };
+        const optional = { mask: ['MASK'], pixels: ['IMAGE'], folder: ['STRING'] };
+        const values = { image: 'test.png', mode: 'fill', weight: 1.5, end: 0.6,
+            scale: 0.75, opacity: 0.8, upload: 'image', folder: 'test' };
         if (variant === 'upload-last') {
             delete values.upload;
             values.upload = 'image';
         }
-        const { app, widgets, saved } = await fixture('snapref-' + variant, required, values, null, optional, withNames);
+        const { app, widgets, saved } = await fixture('upload-' + variant, required, values, null, optional, withNames);
         const read = () => Object.fromEntries(widgets().map(w => [w.name, w.value]));
         assert.deepEqual(read(), values);
         assert.deepEqual(app.graph.unsupportedNodes(), []);
