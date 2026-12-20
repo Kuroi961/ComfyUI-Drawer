@@ -1,1 +1,1 @@
-export const DRAWER_VERSION = '2.3.1';
+export const DRAWER_VERSION = '2.3.2';

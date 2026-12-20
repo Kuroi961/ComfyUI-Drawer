@@ -95,15 +95,17 @@ async function openWorkflow(app, path) {
 }
 
 async function saveAs(app) {
-    const name = await showPrompt(t('standalone.saveAsPrompt'), { defaultValue: app.file.name || '' });
+    const workflow = app.active;
+    if (!workflow) return;
+    const name = await showPrompt(t('standalone.saveAsPrompt'), { defaultValue: workflow.file.name || '' });
     if (!name?.trim()) return;
     const path = `${name.trim().replace(/\.json$/i, '')}.json`;
     try {
-        await app.save({ path });
+        await app.save({ workflow, path });
     } catch (e) {
-        if (!(e instanceof SaveConflictError)) return;
+        if (!(e instanceof SaveConflictError) || path === workflow.file.path) return;
         if (await showConfirm(t('standalone.exists', { name: path }), { confirmLabel: t('standalone.overwrite') })) {
-            await app.save({ path, force: true }).catch(() => {});
+            await app.save({ workflow, path, force: true }).catch(() => {});
         }
     }
 }
@@ -116,8 +118,9 @@ async function saveActive(app) {
         return;
     }
     try {
-        await app.save();
-        showToast(t('standalone.saved', { name: app.file.name }), { variant: 'success' });
+        const workflow = app.active;
+        await app.save({ workflow });
+        if (!workflow.modified) showToast(t('standalone.saved', { name: workflow.file.name }), { variant: 'success' });
     } catch { /* conflicts and errors are reported through save-state */ }
 }
 

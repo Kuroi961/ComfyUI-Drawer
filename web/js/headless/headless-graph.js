@@ -168,15 +168,16 @@ export class HeadlessNode {
             // widget names in positional order (restore stays positional
             // unless Comfy.Workflow.NamedValuesRestore is on).
             const named = json.widgets_values_named;
-            const recorded = named && typeof named === 'object' ? Object.keys(named) : undefined;
-            const { layout, unknownWidgets } = widgetLayout(this.def, json, recorded);
+            const recorded = named && typeof named === 'object' && !Array.isArray(named) ? Object.keys(named) : undefined;
+            const { layout, unknownWidgets, savedIndices } = widgetLayout(this.def, json, recorded);
+            this.realignValues = !!savedIndices;
             if (unknownWidgets) {
                 this.unsupported = `"${this.type}" has widgets added by a frontend extension; `
                     + 'open and save this workflow once in ComfyUI';
             }
             const byName = values && !Array.isArray(values) && typeof values === 'object';
             const widgets = layout.map((entry, i) => new HeadlessWidget(
-                this, entry, byName ? values[entry.name] : values?.[i], i));
+                this, entry, byName ? values[entry.name] : values?.[savedIndices?.[i] ?? i], i));
             const misplaced = widgets.find(w => !valueFitsWidget(w.inputType, w.value));
             if (misplaced && !this.unsupported) {
                 this.unsupported = `Saved values of "${this.type}" no longer line up with its inputs `
@@ -270,12 +271,21 @@ export class HeadlessNode {
         const changed = this.widgets.filter(w => !w.promoted && w.value !== w.initialValue);
         if (!changed.length) return out;
         const values = this.json.widgets_values;
-        if (values && !Array.isArray(values) && typeof values === 'object') {
+        const named = out.widgets_values_named;
+        const hasNamed = named && typeof named === 'object' && !Array.isArray(named);
+        if (this.realignValues) {
+            // Once edited, write the complete current layout, including inserted defaults.
+            out.widgets_values = this.widgets.map(w => w.value);
+            if (hasNamed) out.widgets_values_named = Object.fromEntries(this.widgets.map(w => [w.name, w.value]));
+        } else if (values && !Array.isArray(values) && typeof values === 'object') {
             out.widgets_values = { ...values };
             for (const w of changed) out.widgets_values[w.name] = w.value;
         } else {
             out.widgets_values = Array.isArray(values) ? [...values] : [];
             for (const w of changed) out.widgets_values[w.index] = w.value;
+        }
+        if (hasNamed && !this.realignValues) {
+            for (const w of changed) if (Object.hasOwn(named, w.name)) named[w.name] = w.value;
         }
         return out;
     }
@@ -468,13 +478,20 @@ export class HeadlessGraph extends HeadlessGraphBase {
         return false;
     }
 
-    /** Make the current state the saved baseline (after writing it to disk). */
-    markSaved() {
-        for (const node of this.allNodesDeep()) {
-            node.json = node.serialize();
-            for (const w of node.widgets) if (!w.promoted) w.initialValue = w.value;
+    /** Capture the baseline before the request, and commit it only on success. */
+    saveBaseline() {
+        return Array.from(this.allNodesDeep(), node => ({
+            node, json: node.serialize(),
+            widgets: node.widgets.filter(w => !w.promoted).map(w => [w, w.value]),
+        }));
+    }
+
+    markSaved(baseline = this.saveBaseline()) {
+        for (const { node, json, widgets } of baseline) {
+            node.json = json;
+            for (const [w, value] of widgets) w.initialValue = value;
         }
-        this.dirty = false;
+        this.dirty = this.isModified();
     }
 
     /** Every node in the root graph and in every subgraph definition. */

@@ -154,7 +154,7 @@ export class HeadlessApp extends EventTarget {
 
     /** Every file under user/default/workflows: [{path, size, modified}]. */
     async listWorkflows() {
-        const resp = await this.api.fetchApi(`/userdata?dir=${WORKFLOW_DIR}&recurse=true&full_info=true`);
+        const resp = await this.api.fetchApi(`/userdata?dir=${WORKFLOW_DIR}&recurse=true&full_info=true`, { cache: 'no-store' });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const files = await resp.json();
         return files.filter(f => typeof f?.path === 'string' && !f.path.split('/').pop().startsWith('.'));
@@ -393,36 +393,48 @@ export class HeadlessApp extends EventTarget {
      */
     async save({ workflow: wf = this.active, force = false, path = wf?.file.path } = {}) {
         if (!wf || !path) throw new Error('No file to save to');
-        await wf.saving;
+        while (wf.saving) await wf.saving.catch(() => {});
         wf.saving = (async () => {
+            const sameFile = path === wf.file.path;
+            const previousState = wf.saveState;
             this.#emitSaveState(wf, 'saving');
             try {
-                const sameFile = path === wf.file.path;
                 const onDisk = (await this.listWorkflows()).find(f => f.path === path);
                 if (!force && sameFile && onDisk && wf.file.modified != null && onDisk.modified !== wf.file.modified) {
                     throw new SaveConflictError(path);
                 }
                 if (!force && !sameFile && onDisk) throw new SaveConflictError(path);
-                const resp = await this.api.fetchApi(`${userdataPath(path)}?overwrite=true&full_info=true`, {
+                const graph = wf.graph;
+                const baseline = graph.saveBaseline();
+                const resp = await this.api.fetchApi(`${userdataPath(path)}?overwrite=${sameFile || force}&full_info=true`, {
                     method: 'POST',
-                    body: JSON.stringify(sanitizeComfyDrawerWorkflowExtra(wf.graph.serialize())),
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(sanitizeComfyDrawerWorkflowExtra(graph.serialize())),
                 });
+                if (resp.status === 409) throw new SaveConflictError(path);
                 if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                 const info = await resp.json().catch(() => null);
+                if (wf.graph !== graph || !this.workflows.includes(wf)) return;
                 clearTimeout(wf.draftTimer);
                 this.#dropDraft(wf);
-                wf.graph.markSaved();
+                graph.markSaved(baseline);
                 wf.fromDraft = false;
                 wf.file = { path, name: workflowName(path), modified: info?.modified ?? null };
                 wf.key = WORKFLOW_PREFIX + path;
-                this.#emitSaveState(wf, 'saved');
+                if (wf.modified) this.#writeDraft(wf);
+                this.#emitSaveState(wf, wf.modified ? 'modified' : 'saved');
                 this.#rememberOpen();
                 if (!sameFile) {
                     if (wf === this.active) this.#announceActive();
                     this.dispatchEvent(new CustomEvent('tabs-changed'));
                 }
             } catch (e) {
-                this.#emitSaveState(wf, e instanceof SaveConflictError ? 'conflict' : 'error', e);
+                // Save As has its own overwrite prompt for the destination.
+                if (e instanceof SaveConflictError && !sameFile) {
+                    this.#emitSaveState(wf, wf.modified ? 'modified' : previousState);
+                } else {
+                    this.#emitSaveState(wf, e instanceof SaveConflictError ? 'conflict' : 'error', e);
+                }
                 throw e;
             }
         })();
@@ -496,6 +508,9 @@ export class HeadlessApp extends EventTarget {
             entry.inputs.seed = seed;
             const saved = workflow.nodes.find(n => n.id === node.id);
             if (Array.isArray(saved?.widgets_values)) saved.widgets_values[widget.index] = seed;
+            if (saved?.widgets_values_named && Object.hasOwn(saved.widgets_values_named, 'seed')) {
+                saved.widgets_values_named.seed = seed;
+            }
             this.#lastRgthreeSeeds.set(node.id, seed);
         }
     }

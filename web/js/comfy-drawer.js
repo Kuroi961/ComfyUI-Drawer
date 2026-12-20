@@ -40,15 +40,28 @@ function setupDynamicInputs(node) {
 
     node.__drawerDynamicInputs = true;
     const refresh = () => refreshDynamicInputs(node, cfg);
+    let refreshQueued = false;
+    const refreshLater = () => {
+        if (refreshQueued) return;
+        refreshQueued = true;
+        requestAnimationFrame(() => {
+            refreshQueued = false;
+            refresh();
+        });
+    };
     const origConnectionsChange = node.onConnectionsChange;
 
     node.onConnectionsChange = function(...args) {
         const result = origConnectionsChange?.apply(this, args);
-        refresh();
+        // While a workflow loads, the frontend first places links by their
+        // saved slot index and realigns them by input name afterwards.
+        // Adding or removing inputs in between makes it drop links.
+        if (app.configuringGraph) refreshLater();
+        else refresh();
         return result;
     };
 
-    requestAnimationFrame(refresh);
+    refreshLater();
 }
 
 function refreshDynamicInputs(node, cfg) {
@@ -75,7 +88,9 @@ function refreshDynamicInputs(node, cfg) {
     for (let i = 1; i <= visibleCount; i++) {
         const name = `${cfg.prefix}${i}`;
         if (!node.inputs.some(input => input.name === name)) {
-            addDynamicInput(node, cfg, name);
+            // Append only: links address inputs by slot index, so moving an
+            // input inside node.inputs would leave them on the wrong slot.
+            node.addInput(name, cfg.type, { shape: 7 });
         }
     }
 
@@ -89,18 +104,6 @@ function refreshDynamicInputs(node, cfg) {
 
     node.setSize?.(node.computeSize?.() || node.size);
     app.graph?.setDirtyCanvas?.(true, true);
-}
-
-function addDynamicInput(node, cfg, name) {
-    node.addInput(name, cfg.type, { shape: 7 });
-    const newSlot = node.inputs.length - 1;
-    const firstStaticSlot = node.inputs.findIndex((input, slot) =>
-        slot !== newSlot && !String(input?.name || '').startsWith(cfg.prefix)
-    );
-    if (firstStaticSlot >= 0 && firstStaticSlot < newSlot) {
-        const [input] = node.inputs.splice(newSlot, 1);
-        node.inputs.splice(firstStaticSlot, 0, input);
-    }
 }
 
 app.registerExtension({

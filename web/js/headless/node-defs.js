@@ -243,7 +243,7 @@ function extensionEntry(name) {
 
 const UPLOAD_OPTIONS = ['image_upload', 'animated_image_upload', 'video_upload', 'audio_upload', 'mesh_upload'];
 
-/** The upload button the frontend adds after a combo with an *_upload option. */
+/** The upload button the frontend adds for a combo with an *_upload option. */
 function uploadEntry() {
     return {
         name: 'upload',
@@ -259,14 +259,19 @@ function uploadEntry() {
 /** Top-level widget names in object_info order (with upload buttons). */
 function definitionWidgetNames(def) {
     const names = [];
-    for (const { name, spec } of orderedInputs(def)) {
+    const optionalNames = [];
+    let hasUpload = false;
+    for (const { name, spec, optional } of orderedInputs(def)) {
         const type = specType(spec);
         const opts = specOptions(spec);
         if (!CORE_WIDGET_TYPES.has(type) || opts.forceInput) continue;
-        names.push(name);
-        if (type === 'COMBO' && UPLOAD_OPTIONS.some(k => opts[k])) names.push('upload');
+        (optional ? optionalNames : names).push(name);
+        // Comfy.UploadImage appends one upload input to required, before
+        // optional widgets. The image combo may be the very first input.
+        if (!optional && type === 'COMBO' && UPLOAD_OPTIONS.some(k => opts[k])) hasUpload = true;
     }
-    return names;
+    if (hasUpload && !names.includes('upload') && !optionalNames.includes('upload')) names.push('upload');
+    return names.concat(optionalNames);
 }
 
 /**
@@ -274,19 +279,15 @@ function definitionWidgetNames(def) {
  * merged into the saved order, plus extension widgets (names object_info
  * cannot resolve) at their saved relative position.
  */
-function derivedWidgetNames(def, nodeJson, savedNames) {
-    const declared = (nodeJson?.inputs ?? [])
-        .filter(i => i?.widget?.name)
-        .map(i => i.widget.name);
-    const fromDef = definitionWidgetNames(def);
+function derivedWidgetNames(def, declared, fromDef, savedNames) {
     const names = [...declared];
     fromDef.forEach((name, i) => {
-        if (names.includes(name)) return;
+        if (names.includes(name) || (name === 'upload' && savedNames?.includes(name) && !resolveInputSpec(def, name))) return;
         const prev = fromDef.slice(0, i).reverse().find(n => names.includes(n));
         names.splice(prev === undefined ? 0 : names.indexOf(prev) + 1, 0, name);
     });
     (savedNames ?? []).forEach((name, i) => {
-        if (names.includes(name) || name === 'upload' || name === CONTROL_WIDGET_NAME
+        if (names.includes(name) || name === CONTROL_WIDGET_NAME
             || name === CONTROL_FILTER_WIDGET_NAME) return;
         if (resolveInputSpec(def, name)) return;
         const prev = savedNames.slice(0, i).reverse().find(n => names.includes(n));
@@ -314,11 +315,21 @@ function derivedWidgetNames(def, nodeJson, savedNames) {
  * @param {object|null} def - object_info entry for the node's class
  * @param {object} nodeJson - serialized node
  * @param {string[]} [savedNames] - widget names at save time, in order
- * @returns {{layout: object[], unknownWidgets: boolean}}
+ * @returns {{layout: object[], unknownWidgets: boolean, savedIndices?: number[]}}
  */
 export function widgetLayout(def, nodeJson, savedNames) {
     const values = nodeJson?.widgets_values;
-    const names = derivedWidgetNames(def, nodeJson, savedNames);
+    const declared = (nodeJson?.inputs ?? []).map(i => i?.widget?.name).filter(Boolean);
+    const fromDef = definitionWidgetNames(def);
+    // A JSON formatter can sort object keys without reordering the arrays.
+    // Only use key order if the widgets shared with the input list agree.
+    if (savedNames?.length) {
+        const reference = declared.length ? declared : fromDef.filter(name => name !== 'upload');
+        const shared = reference.filter(name => savedNames.includes(name));
+        const recorded = savedNames.filter(name => reference.includes(name));
+        if (shared.some((name, i) => name !== recorded[i])) savedNames = undefined;
+    }
+    const names = derivedWidgetNames(def, declared, fromDef, savedNames);
     const selected = {};
     const layout = [];
     for (let n = 0; n < names.length; n++) {
@@ -338,7 +349,9 @@ export function widgetLayout(def, nodeJson, savedNames) {
         // The selected option's widgets follow the combo; ones the save
         // predates are inserted with their defaults.
         const choices = specOptions(spec).options ?? [];
-        const saved = Array.isArray(values) ? values[at] : values?.[name];
+        const savedIndex = Array.isArray(values) && savedNames?.length === values.length
+            ? savedNames.indexOf(name) : at;
+        const saved = Array.isArray(values) ? values[savedIndex] : values?.[name];
         const key = saved ?? layout[at].defaultValue;
         selected[name] = key;
         const option = choices.find(c => c.key === key) ?? choices[0];
@@ -354,6 +367,17 @@ export function widgetLayout(def, nodeJson, savedNames) {
     // inputs"); data past the layout means widgets object_info cannot place.
     const unknownWidgets = Array.isArray(values)
         && values.slice(layout.length).some(v => v !== null);
+    // Only remap when the saved names account for every array slot.
+    // Older workflows may have just the input markers, without companion widgets.
+    if (Array.isArray(values) && values.length && values.length < layout.length) {
+        const namesAtSave = savedNames?.length === values.length ? savedNames : declared;
+        const current = new Set(layout.map(entry => entry.name));
+        if (namesAtSave.length === values.length && current.size === layout.length
+            && new Set(namesAtSave).size === values.length && namesAtSave.every(name => current.has(name))
+            && namesAtSave.some((name, i) => name !== layout[i].name)) {
+            return { layout, unknownWidgets, savedIndices: layout.map(entry => namesAtSave.indexOf(entry.name)) };
+        }
+    }
     return { layout, unknownWidgets };
 }
 

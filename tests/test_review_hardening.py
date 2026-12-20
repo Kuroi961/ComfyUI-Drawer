@@ -2404,6 +2404,12 @@ class HeadlessEngineTests(unittest.TestCase):
     def test_workflow_persistence_matches_frontend_storage(self):
         self._run("tests/js/workflow_persistence_unit.mjs")
 
+    def test_standalone_workflow_save_and_reload(self):
+        self._run("tests/js/standalone_save_unit.mjs")
+
+    def test_dynamic_inputs_preserve_links(self):
+        self._run("tests/js/dynamic_inputs_unit.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()

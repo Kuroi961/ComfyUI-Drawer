@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.3.2 - 2026-12-20
+
+- Fix shifted values on the standalone page (`/drawer`) for nodes with upload buttons, including SnapRef Reference. When a node gains an input, Drawer uses the saved widget names to keep existing values in place when the mapping is unambiguous.
+- Keep positional and named widget values in sync so edits survive saving and reopening a workflow. Edits made while a save is in progress stay in the draft.
+- Show a single overwrite prompt when using **Save As** with an existing filename.
+- Preserve connections on Concat (Drawer) and Switch Chain (Drawer) while ComfyUI loads a workflow. Adding another Concat input also keeps existing links on their original slots.
+- Keep Deck sliders in sync with the +/− buttons. Native controls and slider rails follow the drawer theme, and control borders stay consistent on hover.
+
 ## v2.3.1 - 2026-11-19
 
 - Security fixes for MarkdownNote rendering in Deck, the model routes and CivitAI preview downloads. Updating is recommended.
